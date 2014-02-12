@@ -9,7 +9,7 @@ opengl-core makes two assumptions:
 
 Its second assumption's usually incorrect. Not a lot of people use Fiddle even though it's part of the Ruby stdlib (MRI's, anyway). Most people ended up using ruby-ffi, but that's dead now, so look where it got them? A whole lot of code that's going to rot. So, take that, people who told me I should use ruby-ffi instead of Fiddle. _Anyway_, let's start with Fiddle.
 
-For this entire talk, all sizes and memory offsets are measured in bytes.
+For this entire talk, all sizes and memory offsets are measured in bytes. If you need a simple GL script to test things, try this [gltest.rb](https://gist.github.com/nilium/8949326) gist.
 
 
 Fiddle
@@ -146,7 +146,7 @@ include Gl
 
 # Assume somewhere in here is context creation and so on. If you need
 # a playground for running code snippets, however, use this:
-# 
+# https://gist.github.com/nilium/8949326
 
 buffer0 = "0000"
 glGenBuffers(1, buffer0)
