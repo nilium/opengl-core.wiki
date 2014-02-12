@@ -1,6 +1,3 @@
-Ruby, OpenGL, and Memory
-==============================================================================
-
 So, it turns out memory is a tricky topic in Ruby -- it's basically not fun. Which is counter to a lot of coding in Ruby, but if you're using OpenGL in Ruby, you're going to end up doing some amount of manual memory management. As such, I'll go over two options for memory management here as they pertain to use with [opengl-core].
 
 [opengl-core]: https://github.com/nilium/ruby-opengl/
