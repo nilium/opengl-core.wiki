@@ -83,7 +83,7 @@ a_pointer = Snow::Memory[1024] # Same as Snow::Memory.malloc(1024)
 
 There are two important points when working with raw memory in snow-data vs. Fiddle:
 
-1. The Memory object allocated is garbage-collected if you allocated it using malloc. If you _wrap_ a pointer using Snow::Memory.new or Snow::Memory.wrap, 
+1. The Memory object allocated is garbage-collected if you allocated it using malloc. If you _wrap_ a pointer using Snow::Memory.new or Snow::Memory.wrap, then the wrapped address cannot be freed.
 
 2. The Memory object itself provides a large number of methods for working with numeric types and, if you define them, structural types as well.
 
