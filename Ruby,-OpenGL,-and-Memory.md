@@ -7,7 +7,7 @@ opengl-core makes two assumptions:
 1. You already know or have the facilities to learn the OpenGL API.
 2. You know how to work with memory, either via Fiddle or some other gem that works with Fiddle.
 
-Its second assumption's usually incorrect. Not a lot of people use Fiddle even though it's part of the Ruby stdlib (MRI's, anyway). Most people ended up using ruby-ffi, but that's dead now, so look where it got them? A whole lot of code that's going to rot. So, take that, people who told me I should use ruby-ffi instead of Fiddle. _Anyway_, let's start with Fiddle.
+Its second assumption's usually incorrect. Not a lot of people use Fiddle even though it's part of the Ruby stdlib (MRI's, anyway). Most people ended up using ruby-ffi, but that's dead now, so look where it got them? A whole lot of code that's going to rot.¹ So, take that, people who told me I should use ruby-ffi instead of Fiddle. _Anyway_, let's start with Fiddle.
 
 For this entire talk, all sizes and memory offsets are measured in bytes. If you need a simple GL script to test things, try this [gltest.rb](https://gist.github.com/nilium/8949326) gist.
 
@@ -212,3 +212,5 @@ In addition, for vertex data, matrices, and so on, you can also use [snow-math],
 Ultimately, that's really all there is to it. If you use snow-data, you get easy garbage collection, C-like structures, and getter/setter methods for a wide variety of common numeric types. Any further CStruct defined will also get its own getter and setter, as well.
 
 Possibly more to come on this later depending on what still needs to be addressed according to the biomass.
+
+¹ _Note: I have been informed that ruby-ffi is not dead (though it was temporarily). Instead, it apparently has terrible internal politics. I'm pretty sure this is a fate worse than death, so I continue to insist that it's dead._
