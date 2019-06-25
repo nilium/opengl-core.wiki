@@ -1,157 +1,260 @@
-So, it turns out memory is a tricky topic in Ruby -- it's basically not fun. Which is counter to a lot of coding in Ruby, but if you're using OpenGL in Ruby, you're going to end up doing some amount of manual memory management. As such, I'll go over two options for memory management here as they pertain to use with [opengl-core].
+Memory is a tricky topic in Ruby -- it's not much fun, but it's doable. Working
+with memory directly is often the opposite of what you want when you code in
+Ruby, but using OpenGL and other FFI-based libraries sometimes necessitates this
+without getting into complicated wrapper libraries. At least in [opengl-core][],
+you're going to end up doing some amount of memory management.
+
+With that in mind, this document tries to cover a few ways to work with memory
+in Ruby. In particular, I'm going to try to cover two options for memory
+management when using [opengl-core][]: Fiddle and [snow-data][].
 
 [opengl-core]: https://github.com/nilium/ruby-opengl/
+[snow-data]: https://github.com/nilium/ruby-snowdata
 
-opengl-core makes two assumptions:
+If you use opengl-core, it makes two important assumptions:
 
-1. You already know or have the facilities to learn the OpenGL API.
-2. You know how to work with memory, either via Fiddle or some other gem that works with Fiddle.
+1.  You already know can learn the OpenGL API.
 
-Its second assumption's usually incorrect. Not a lot of people use Fiddle even though it's part of the Ruby stdlib (MRI's, anyway). Most people ended up using ruby-ffi, but that's dead now, so look where it got them? A whole lot of code that's going to rot.¹ So, take that, people who told me I should use ruby-ffi instead of Fiddle. _Anyway_, let's start with Fiddle.
+    This is doable, but assumes a bit of C knowledge. It's hard to get around
+    with OpenGL without wrapper libraries, and opengl-core doesn't try to
+    address this.
 
-For this entire talk, all sizes and memory offsets are measured in bytes. If you need a simple GL script to test things, try this [gltest.rb](https://gist.github.com/nilium/8949326) gist.
+2.  You know how to work with memory, either via Fiddle or some other gem that
+    works with Fiddle.
+
+    This assumption tends to be incorrect, because most people don't have to and
+    probably don't want to think about memory in Ruby. This isn't good or bad,
+    Ruby just tends to not have much focus on lower-level programming.
+
+The first point is a given -- if you're a programmer, you're equipped to learn
+something. But the second point isn't quite as simple, because there's not a lot
+out there that really tries to show you how to work with memory in Ruby. Plus,
+most people aren't familiar with Ruby FFIs, including Fiddle, and it's not
+likely you'll just stumble across it when you need to work with memory.
+
+So, this document is intended for people who may need a short introduction to
+working with memory in Ruby. It covers using both Fiddle, part of Ruby's stdlib,
+and snow-data, a library I wrote specifically for working with memory in OpenGL
+and Ruby.
+
+All sizes and memory offsets in this document are measured in bytes.
+If you need a simple GL script to test things out with, try this
+[gltest.rb](https://gist.github.com/nilium/8949326) gist.
+If the gist stops working, let me know and I'll do what I can to fix it.
 
 
 Fiddle
-------------------------------------------------------------------------------
+------
 
-Fiddle's a fairly simple libffi wrapper library, which means it deals in more than just memory. That it actually provides tools for working with pointers is probably completely incidental and just in there because a lot of C APIs expect you to be able to use pointers.
+Fiddle's a fairly simple libffi wrapper library. This means it means it deals in
+more than just memory, but we're just going to look at memory right now.
 
-So, let's go over memory allocation really quickly:
+Fiddle provides a few tools for working with pointers, because a lot of C APIs
+will expect you to be able to use pointers. OpenGL in particular just about
+requires you to think about things using C's memory model.
+
+First off, if you want to allocate a block of memory, use the `malloc` method:
 
 ```ruby
-require 'fiddle' # Hereinafter, this line is implied.
+require 'fiddle' # This line will be omitted in later examples
 
 # Allocate a 1024-byte block, get a pointer in return.
-a_pointer = Fiddle.malloc(1024)             # => 140660413834240
+ptr = Fiddle.malloc(1024)               # => 140660413834240
 ```
 
-The pointer returned is a number -- just the address of the memory. Ruby's garbage collector isn't managing this memory, it's there until you _explicitly_ free it. In other words, it's not safe, and you can't really do anything with just the address anyway. Still, it's important to free it:
+The pointer returned is a number -- just the address of the memory. Ruby's
+garbage collector isn't managing this memory, it's there until you explicitly
+free it. In other words, it's not safe, and you can't really do anything with
+just the address anyway. Still, it's important to free it:
 
 ```ruby
-Fiddle.free(a_pointer)                      # => nil
+Fiddle.free(ptr)                        # => nil
 ```
 
-This isn't really the most convenient way to work with memory in Fiddle and, in fact, it's as low-level as you can possibly get here. So, instead, use Fiddle::Pointer, which is just a simple wrapper around pointers. I can't think of a good way to segue into this code snippet, so here it is:
+This isn't really the most convenient way to work with memory in Fiddle. So,
+instead, you can also use Fiddle::Pointer, which is just a simple wrapper around
+pointers. For example:
 
 ```ruby
-another_pointer = Fiddle::Pointer.malloc(1024)
-  # => #<Fiddle::Pointer:... ptr=... size=1024 free=0x00000000000000>
+ptr = Fiddle::Pointer.malloc(1024)      # => #<Fiddle::Pointer:...>
 ```
 
-This gives you a Pointer object to work with, which is a bit more convenient. That said, by default, Fiddle pointers have no free function attached (note: free=0x0). You can assign one, but the assumption is that the function it's getting is a Fiddle::Function, and I'm not covering that here -- that way lies bindings and stuff, and you can figure it out at your leisure. So, by default, this memory is not actually freed when the GC collects it.
+This gives you a Pointer object to work with, which is a bit more convenient.
+That said, by default, Fiddle pointers have no free function attached. You can
+assign one, but it wants a Fiddle::Function for this. That's a bit beyond the
+scope of this document, though, so you'll want to refer to Fiddle's own
+documentation for more detail. So, by default, this memory is not actually freed
+when the GC collects the Fiddle::Pointer.
 
-Attaching a free function isn't particularly nice because it means getting a Fiddle function, so you can still just call Fiddle.free on the Pointer's address and discard it, as in the example that follows. Keep in mind, however, that this doesn't take care of another that's still got that pointer:
+You can still just call Fiddle.free on the Pointer's address (obtained with
+`to_i`) and discard it, as shown below. Keep in mind, however, that this
+doesn't take care of copies of the pointer with the same address -- dangling
+pointers are as much an issue in Ruby as they are in C with this, so you need to
+exercise caution.
 
 ```ruby
-Fiddle.free(another_pointer.to_i)           # => nil
+Fiddle.free(ptr.to_i)                   # => nil
 ```
 
-Anyway, the Pointer object gives you two ways to work with the memory you've allocated, though not a particularly useful way. First, you can pull an arbitrary unsigned 8-bit integer at an offset, or you can pull a sequence of integers as a string (the integers making up the characters of the string). So, quick example, pretending I never deallocated another_pointer:
+The Pointer object gives you two ways to work with the memory you've allocated.
+First, you can pull an arbitrary unsigned 8-bit integer at an offset, or you can
+pull a sequence of integers as a string (the integers making up the characters
+of the string).
+
+For example, given a pointer `ptr`, you can do things like the following:
 
 ```ruby
+ptr = Fiddle::Pointer.malloc(8)
+
 # Assign some byte values
-another_pointer[0] = 77                     # => 77
-another_pointer[1] = 101                    # => 101
-another_pointer[2] = 97                     # => 97
-another_pointer[3] = 116                    # => 116
+ptr[0] = 77                             # => 98
+ptr[1] = 101                            # => 97
+ptr[2] = 97                             # => 122
 
-# Pull them out as a string
-another_pointer[0, 4]                       # => "Meat"
+# Pull just three bytes out as a string
+ptr[0, 3]                               # => "baz"
 
 # Note: ranges do not work for extracting a string.
 ```
 
-So, in theory, you could use Array.pack and String.unpack to stuff things into a block of memory, but that's not really a great use of resources. Instead, let's talk about [snow-data] now.
+You could also use Array.pack and String.unpack to compact data into a block of
+memory, but this can be fairly expensive to perform (due to cost in time, at
+least at the time of this writing).
+
+Instead, let's talk about using snow-data as an alternative.
 
 
 snow-data
 ------------------------------------------------------------------------------
 
-[snow-data]: https://github.com/nilium/ruby-snowdata
+[snow-data][] is a simple Ruby C extension that provides tools for working with
+memory, including defining C-like data structures, and reading and writing to
+memory.
 
-The snow-data README covers the structure bits, so I'll just go over memory management with it and leave it at that.
-
-First off, allocating memory with snow-data is functionally similar to using Fiddle:
+First off, allocating memory with snow-data is functionally similar to using
+Fiddle:
 
 ```ruby
 require 'snow-data'
 
-a_pointer = Snow::Memory[1024] # Same as Snow::Memory.malloc(1024)
-  # => <Snow::Memory:0x003fd5a4f11fa8 *0x007fab4913ae08:1024:8>
+ptr = Snow::Memory.malloc(1024)         # => <Snow::Memory:...>
+# Or, for convenience:
+ptr = Snow::Memory[1024]                # => <Snow::Memory:...>
 ```
 
-There are two important points when working with raw memory in snow-data vs. Fiddle:
+There are two important points when working with raw memory in snow-data vs.
+Fiddle:
 
-1. The Memory object allocated is garbage-collected if you allocated it using malloc. If you _wrap_ a pointer using Snow::Memory.new or Snow::Memory.wrap, then the wrapped address cannot be freed.
+First, the Memory object you allocate is garbage-collected when you allocate it
+using malloc. That memory will be freed when the Memory object is collected.
+This memory is managed by snow-data.
 
-2. The Memory object itself provides a large number of methods for working with numeric types and, if you define them, structural types as well.
+If you _wrap_ a pointer using Snow::Memory.new or Snow::Memory.wrap, then
+the wrapped address cannot be freed. Wrapping an existing pointer means that
+memory is not managed by snow-data.
 
-So, let's say I want to stick a 64-bit float into offset 0 of the memory I just allocated? In Fiddle, which I'll go back to briefly now, I'd do this:
+Second, the Memory object itself provides a large number of methods for working
+with numeric types and, if you define them, structural types as well.
+
+This is to make it easier to construct data in memory without too much
+effort. First, for comparison's sake, we'll create a block of memory in Fiddle
+that encodes a float:
 
 ```ruby
-SANAKAN = 1.23456789
-packed_sanakan = [SANAKAN].pack('E')
+YOUR_FLOAT = 1.23456789
+packed_float = [YOUR_FLOAT].pack('E')
 
-# pretend a_pointer is a Fiddle::Pointer here
-a_pointer[0, packed_sanakan.bytesize + 1] = packed_sanakan
+# Pretend ptr is a Fiddle::Pointer here
+ptr = Fiddle::Pointer.malloc(packed_float.bytesize)
+ptr[0, packed_float.bytesize + 1] = packed_float
 ```
 
-You don't really want to write a lot of code like that. In fact, you don't even really want to write functions to wrap code like that, because although packing and unpacking is reasonably fast for general usage, doing this at 60 frames per second isn't reasonable. Instead, I should really just go the direct route. Back in snow-data:
+You don't really want to write a lot of code like that. In fact, you don't even
+really want to write functions to wrap code like that, because although packing
+and unpacking is reasonably fast for general usage, doing this at 60 frames per
+second isn't reasonable. Instead, I should really just go the direct route. Back
+in snow-data:
 
 ```ruby
-KILLY = 9.87654321
+YOUR_FLOAT = 9.87654321
 
-a_pointer.set_double(0, KILLY) # put KILLY at offset 0
-puts a_pointer.get_double(0)   # dereference a double at offset 0
+ptr = Snow::Memory[8]
+ptr.set_double(0, YOUR_FLOAT) # put YOUR_FLOAT at offset 0 as a double
+puts ptr.get_double(0)        # dereference a double at offset 0
 
 # > 9.87654321
 ```
 
-Simpler, right? Probably. It's admittedly not pretty, but snow-data doesn't claim to be pretty, it just claims to do exactly what it was built for: working with memory and any number of contraints that comes with.
+This avoids the need to pack and unpack data as strings, meaning we don't need
+to duplicate the data going into memory. This also avoids any indirection about
+which types are being accessed if using memory without defined structure.
 
-Now, when I'm done with the pointer, I can just let the GC collect it. However, if you don't need it, why keep it around?
+In the above example, the memory is garbage collected. However, if you want to
+free it sooner, you can call the `free!` method:
 
 ```ruby
 # Because the other code might have the pointer around still, it can
 # check if the pointer's been nullified:
-a_pointer.null?   # => false
+ptr.null?                               # => false
 
 # Free the pointer and nullify the address held by the Memory object:
-a_pointer.free!
-
-# The object's still, but at least you know if the pointer's null:
-a_pointer.null?   # => true
+ptr.free!
 ```
 
-That's a brief intro to memory management in Ruby. Now let's talk about OpenGL really quickly.
+Finally, to avoid use-after-free errors, it is illegal to modify or double-free
+a piece of memory with snow-data:
+
+```
+# The object's still, but at least you know if the pointer's null:
+ptr.null?                               # => true
+
+# Double-free results in an exception:
+ptr.free!                               # => RuntimeError: Double-free on Snow::Memory
+```
+
+That covers [snow-data][] briefly without getting into more advanced features,
+like defining C structures. For more information, its README contains an example
+and the documentation may be helpful.
 
 
 OpenGL in Ruby
 ------------------------------------------------------------------------------
 
-This pertains specifically to [opengl-core], again, so what I say here may not apply to other OpenGL bindings. If you're using those bindings, you're probably in the wrong place.
 
-Modern OpenGL depends on your ability to load data into buffers, texture objects, and so on, as well as memory to allocate GL objects. For this entire section, when I say object, I mean GL objects -- Ruby objects are different and no longer relevant, so forget about them. If this confuses you, stop acting like there's only one type of object. The world's huge, Ruby is small, you are small, and OpenGL is cool.
+This pertains specifically to [opengl-core][], again, so what I say here may not
+apply to other OpenGL bindings. If you're using those bindings, you're probably
+in the wrong place.
 
-Assuming you do not use any of the soon-to-be-deprecated auxiliary tools in opengl-core, you really only have the default GL API to work with. This means you're dealing with pointers, so what can you do?
+OpenGL core profile APIs assume you're going to take some piece of memory and
+load it into buffers, texture objects, and so on. In addition, you'll be
+responsible for allocating memory for some GL objects.
 
-Well, first, let's allocate a buffer. I'll show two ways to do this: once using strings and once using snow-data. There's no point mentioning Fiddle anymore since it's sitting underneath both approaches.
+For this entire section, I'm referring mainly to OpenGL objects, such as
+textures and buffers. This isn't to be confused with Ruby objects, which are
+much different.
+
+Older versions of opengl-core provided an auxiliary library to make it a little
+easier to work with some of these OpenGL objects. Since then, these have been
+moved to the [opengl-aux][] gem. This document doesn't cover those.
+
+[opengl-aux]: https://github.com/nilium/opengl-aux
+
+To start, we'll allocate a buffer using both a String as a buffer and snow-data:
 
 ```ruby
-# Assume the next two statements are implied going forward.
-require 'opengl-core'
+require 'opengl-core' # This require is implied from here on
 
-include Gl
+# NOTE: GL commands won't work without a context, so if you need a playground
+# running code snippets, you can use this gltest.rb gist:
+#
+#   https://gist.github.com/nilium/8949326
 
-# Assume somewhere in here is context creation and so on. If you need
-# a playground for running code snippets, however, use this:
-# https://gist.github.com/nilium/8949326
-
+# Create a buffer object and store its name as a long in buffer0:
 buffer0 = "0000"
 glGenBuffers(1, buffer0)
 buffer0 = *buffer0.unpack('L')
 
+# Create a buffer object and store its name in the memory of buffer1:
 buffer1 = Snow::Memory.malloc(4)
 # Note the use of .address here -- it's needed to give GL the pointer.
 glGenBuffers(1, buffer1.address)
@@ -159,37 +262,45 @@ glGenBuffers(1, buffer1.address)
 buffer1 = buffer1.get_uint32_t(0).tap { buffer1.free! }
 ```
 
-Both of these work, though I prefer the latter because it avoids an unpack, array allocation, and string parsing. The problem is that it's also verbose. This is mainly because we're working with a raw block of memory, and it goes without saying that it's not going to be the prettiest. So, I'll define a quick Snow::CStruct to make it a little easier:
+Both of these work, though I prefer the latter because it avoids an unpack,
+array allocation, and string parsing (and I'm biased in favor of snow-data).
+
+Working with snow-data is a little verbose like this, though. We can clean it up
+a little bit using a Snow::CStruct:
 
 ```ruby
-# Define a GLObject type with a single field: name. There are other things
-# to say about alignment and whatnot with structures, but this is only
-# really relevant for unusually-sized and compound structures. This isn't
-# one of those.
-GLObject = Snow::CStruct.new { uint32_t :name }
+# Define a GLObject type with a single 32-bit field: name.
+GLObject = Snow::CStruct.new do
+  uint32_t :name
+end
 
-buffer = GLObject.new
-  # => <GLObject:0x003fdb4d6c9144 *0x007fb69d1b4d08:4:4>
+# Create a new GLObject and store a buffer name in it:
+buffer = GLObject.new                   # => <GLObject:...>
 glGenBuffers(1, buffer.address)
 
-# And later, free the buffer
+# Print the buffer name (since we're not doing anything else with it here)
+puts buffer.name                        # > 1
+
+# Later, when we're done with it, free the buffer:
 glDeleteBuffers(1, buffer.address)
-buffer.free! # <-- Optional because of the GC
+
+# And optionally free the memory now that it's unused:
+buffer.free!
 ```
 
-And that's creating and deleting a buffer object. If I want an array of buffer objects, though, that's easy too:
+And that's how we can define a new memory layout, create an object from it, and
+store a buffer object's name in it. If we want to create many of these, we can
+do something similar:
 
 
 ```ruby
 # Allocate an array of GLObjects
-buffers = GLObject[12]
-  # => <GLObject::Array:0x003fdb4cd2a390 *0x007fb69d41ba88:48:4>
+buffers = GLObject[12]                  # => <GLObject::Array:...>
 glGenBuffers(buffers.length, buffers.address)
 
 # Get a specific buffer
-buffer_three = buffers[2]
-  # => <GLObject:0x003fdb4d0406ec *0x007fb69d41ba90:4:8>
-buffer_three.name # => 3
+buffer_three = buffers[2]               # => <GLObject:...>
+buffer_three.name                       # => 3
 
 # Iterate over all buffers
 buffers.each do |buf|
@@ -199,18 +310,24 @@ end
 
 # Free an array of buffers
 glDeleteBuffers(buffers.length, buffers.address)
+
+# And optionally free the memory
 buffers.free!
 ```
 
+This makes it a little easier to work with and reason about memory when using
+OpenGL, at least for me. The important point is it's easy to structure data in
+a way that reflects the types in use, instead of keeping track of different
+pack/unpack strings or calling `get_{type}` and `set_{type}` with the right
+memory offsets, especially when using arrays and structs with special
+alignments.
 
-So, pretty easy. Each element of the array is contiguous in memory, so it's safe to pass the array address to glGenBuffers and such. You can do this for anything in opengl-core that takes a pointer. Of course, the types of structure you'll need to use varies from function to function, so just be aware of the types in use.
-
-In addition, for vertex data, matrices, and so on, you can also use [snow-math], a gem for handling 3D math in OpenGL efficiently. It has the upside to doing math in Ruby (MRI) because almost all of it is implemented in C, so it avoids the overhead of having everything run through the Ruby interpreter. For other Ruby implementations, it may be entirely unnecessary to use C bindings for 3D math.
+In addition, for vertex data, matrices, and so on, you can also use
+[snow-math][], a gem intended to handle 3D math in OpenGL efficiently. Like
+snow-data, it is implemented primarily in C, and has support for working with
+its underlying memory for use in OpenGL.
 
 [snow-math]: https://github.com/nilium/ruby-snowmath/
 
-Ultimately, that's really all there is to it. If you use snow-data, you get easy garbage collection, C-like structures, and getter/setter methods for a wide variety of common numeric types. Any further CStruct defined will also get its own getter and setter, as well.
-
-Possibly more to come on this later depending on what still needs to be addressed according to the biomass.
-
-¹ _Note: I have been informed that ruby-ffi is not dead (though it was temporarily). Instead, it apparently has terrible internal politics. I'm pretty sure this is a fate worse than death, so I continue to insist that it's dead._
+And that's the end of this document for now. If you have questions, creating an
+issue on one of the above projects is probably the fastest way to get help.
